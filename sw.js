@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nettwear-att-v7';
+const CACHE_NAME = 'nettwear-att-v8';
 const STATIC = ['./', './index.html', './manifest.json?v=4', './icon.png'];
 
 self.addEventListener('install', event => {
