@@ -582,6 +582,8 @@ body.owner-mode .toast{background:#0f172a;border:1px solid #f59e0b;color:#fde68a
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxnaoF3IcJfJ182vJykJCXyC1-2ral8y58UwtYi0GeeL47jdUnC2VyhrTq_KPYCYIkdZg/exec';
 const STORE_KEY = 'nettwear_att_cache_v11';
 const LAST_DAY_KEY = 'nettwear_last_active_day';
+const DEVICE_ID_KEY = 'nettwear_device_id';
+const OPEN_CNT_KEY = 'nettwear_open_cnt';
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -620,6 +622,50 @@ const QUICK_STS = [
   { s: 'Week Off', lbl: 'WO', full: 'Week Off' },
   { s: 'Holiday', lbl: 'H', full: 'Holiday' }
 ];
+
+/* ---------- Device Tracking & Activity Log Helpers ---------- */
+function getDeviceMeta() {
+  let deviceId = '';
+  try {
+    deviceId = localStorage.getItem(DEVICE_ID_KEY) || '';
+    if (!deviceId) {
+      let r = '';
+      for (let i = 0; i < 5; i++) r += PUZZLE_CHARS.charAt(Math.floor(Math.random() * PUZZLE_CHARS.length));
+      deviceId = 'DEV-' + r;
+      localStorage.setItem(DEVICE_ID_KEY, deviceId);
+    }
+  } catch (e) { deviceId = 'DEV-TEMP'; }
+
+  const ua = navigator.userAgent || '';
+  const os = /android/i.test(ua) ? 'Android'
+    : /iphone|ipad|ipod/i.test(ua) ? 'iOS'
+    : /windows/i.test(ua) ? 'Windows'
+    : /mac/i.test(ua) ? 'Mac'
+    : /linux/i.test(ua) ? 'Linux' : 'Other OS';
+  const br = /edg/i.test(ua) ? 'Edge'
+    : /opr|opera/i.test(ua) ? 'Opera'
+    : /chrome|crios/i.test(ua) ? 'Chrome'
+    : /firefox|fxios/i.test(ua) ? 'Firefox'
+    : /safari/i.test(ua) ? 'Safari' : 'Browser';
+  const appMode = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ? 'PWA' : 'Web';
+  const scr = (window.screen && window.screen.width) ? `${window.screen.width}x${window.screen.height}` : '';
+
+  return {
+    deviceId,
+    mode: OWNER ? 'Owner' : 'Staff',
+    device: `${os} · ${br} (${appMode})${scr ? ' · ' + scr : ''}`
+  };
+}
+
+function logPageOpen() {
+  if (!navigator.onLine) return;
+  let openCount = 1;
+  try {
+    openCount = (Number(localStorage.getItem(OPEN_CNT_KEY)) || 0) + 1;
+    localStorage.setItem(OPEN_CNT_KEY, String(openCount));
+  } catch (e) {}
+  apiPost({ action: 'logOpen', openCount }).catch(() => {});
+}
 
 /* ---------- Live Local Current Date & Rollover Helpers ---------- */
 function localTodayIso() {
@@ -910,10 +956,11 @@ async function apiGet(params, retries = 1) {
 }
 
 async function apiPost(payload) {
+  const body = { ...payload, meta: getDeviceMeta() };
   const res = await fetchWithTimeout(SCRIPT_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(body)
   });
   const data = await parseApiJson(res);
   if (isOffline) setOfflineUI(false);
@@ -1095,6 +1142,7 @@ function refreshOwnerUI() {
   $('#stealthOwner').classList.toggle('active', unlocked);
 }
 function lockOwnerMode() {
+  if (OWNER && navigator.onLine) apiPost({ action: 'logLogout' }).catch(() => {});
   OWNER = null;
   editEmpId = '';
   refreshOwnerUI();
@@ -1189,7 +1237,11 @@ async function doUnlockOwner() {
     toast('★ Owner Mode Unlocked');
     render();
   } catch (e) {
-    if (!navigator.onLine) setOfflineUI(true, 'offline');
+    if (!navigator.onLine) {
+      setOfflineUI(true, 'offline');
+    } else if (!isFetchTransportError(e)) {
+      apiPost({ action: 'logFailedLogin', context: 'Owner Login', triedInput: pass }).catch(() => {});
+    }
     toast(e.message || 'Incorrect Password', 4500);
     btn.disabled = false; btn.textContent = 'Enter';
   }
@@ -1398,6 +1450,7 @@ function boot() {
     setOfflineUI(true, 'offline');
   } else {
     setOfflineUI(false);
+    logPageOpen();
     syncServer(false);
   }
 }
