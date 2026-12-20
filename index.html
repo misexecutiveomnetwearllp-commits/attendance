@@ -53,7 +53,7 @@ body{
   transition:background .25s ease,color .2s ease;
 }
 
-/* ---------- Full-Screen App-Style Offline Overlay ---------- */
+/* ---------- Full-Screen App-Style Offline / Server Error Overlay ---------- */
 .offscreen{
   display:none;position:fixed;inset:0;z-index:120;
   background:rgba(248,250,252,.97);backdrop-filter:blur(6px);
@@ -62,7 +62,7 @@ body{
 body.owner-mode .offscreen{background:rgba(254,242,242,.97)}
 .offscreen.open{display:flex}
 .offcard{
-  width:100%;max-width:380px;background:#ffffff;border:1px solid #fecaca;
+  width:100%;max-width:390px;background:#ffffff;border:1px solid #fecaca;
   border-radius:18px;padding:28px 22px;text-align:center;
   box-shadow:0 20px 50px rgba(15,23,42,.14);
 }
@@ -551,7 +551,7 @@ body.owner-mode .toast{background:#0f172a;border:1px solid #f59e0b;color:#fde68a
   </footer>
 </div>
 
-<!-- Offline Overlay -->
+<!-- Offline / Server Error Overlay -->
 <div class="offscreen" id="offlineOverlay" role="alert" aria-live="assertive">
   <div class="offcard">
     <div class="officon">
@@ -565,9 +565,9 @@ body.owner-mode .toast{background:#0f172a;border:1px solid #f59e0b;color:#fde68a
         <line x1="12" y1="20" x2="12.01" y2="20"/>
       </svg>
     </div>
-    <span class="offstatus"><i></i> OFFLINE</span>
-    <h3>No Internet Connection</h3>
-    <p>You are currently offline. Please check your Wi-Fi or mobile data connection and try again.</p>
+    <span class="offstatus" id="offBadge"><i></i> OFFLINE</span>
+    <h3 id="offTitle">No Internet Connection</h3>
+    <p id="offMsg">You are currently offline. Please check your Wi-Fi or mobile data connection and try again.</p>
     <button class="offbtn" id="retryNetBtn">Retry Connection</button>
   </div>
 </div>
@@ -643,11 +643,12 @@ function updateDatePills() {
   ['todayPillWrap', 'topDateWrap'].forEach(id => { const el = $('#' + id); if (el) el.classList.toggle('off', isOffline); });
 }
 
-/* ---------- Real Offline / Online State Control ---------- */
-function isNetworkError(err) {
+/* ---------- Accurate Offline vs Server Connection State Control ---------- */
+function isFetchTransportError(err) {
   if (!navigator.onLine) return true;
   if (!err) return false;
-  if (err.name === 'AbortError' || err instanceof TypeError) return true;
+  if (err.isTransportError) return true;
+  if (err.name === 'AbortError') return true;
   return /offline|failed to fetch|networkerror|load failed|network request failed|timed out/i.test(String(err.message || err));
 }
 
@@ -661,18 +662,35 @@ function setSyncing(busy) {
   });
 }
 
-function setOfflineUI(offline) {
-  isOffline = !!offline;
+function setOfflineUI(show, mode = 'offline', detail = '') {
+  isOffline = !!show;
   const ov = $('#offlineOverlay');
-  if (ov) ov.classList.toggle('open', isOffline);
+  if (ov) {
+    if (show) {
+      const badge = $('#offBadge'), title = $('#offTitle'), msg = $('#offMsg');
+      if (mode === 'server') {
+        if (badge) badge.innerHTML = '<i></i> SERVER ISSUE';
+        if (title) title.textContent = 'Unable to Reach Google Sheet';
+        if (msg) msg.textContent = detail || 'Your internet is on, but Google Sheet server did not respond in time. Please retry or check Apps Script deployment access.';
+      } else {
+        if (badge) badge.innerHTML = '<i></i> OFFLINE';
+        if (title) title.textContent = 'No Internet Connection';
+        if (msg) msg.textContent = 'You are currently offline. Please check your Wi-Fi or mobile data connection and try again.';
+      }
+    }
+    ov.classList.toggle('open', isOffline);
+  }
   setSyncing(false);
   updateDatePills();
 }
 
 function ensureOnline() {
-  if (!navigator.onLine || isOffline) {
-    setOfflineUI(true);
+  if (!navigator.onLine) {
+    setOfflineUI(true, 'offline');
     return false;
+  }
+  if (isOffline) {
+    setOfflineUI(false);
   }
   return true;
 }
@@ -819,8 +837,8 @@ function enqueueWrite(taskFn, onError) {
   setSyncing(true);
   saveQueue = saveQueue.then(taskFn)
     .catch(err => {
-      if (isNetworkError(err)) {
-        setOfflineUI(true);
+      if (!navigator.onLine) {
+        setOfflineUI(true, 'offline');
         toast('Offline: Changes could not be saved.', 4000);
       } else {
         toast('Sync failed: ' + (err.message || err), 4500);
@@ -845,32 +863,59 @@ function saveLocal() {
 }
 function loadLocal() { try { const r = localStorage.getItem(STORE_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
 
-async function fetchWithTimeout(url, options, ms = 15000) {
-  if (!navigator.onLine) throw new TypeError('Offline');
+async function fetchWithTimeout(url, options, ms = 30000) {
+  if (!navigator.onLine) {
+    const err = new Error('Offline');
+    err.isTransportError = true;
+    throw err;
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   try {
     const res = await fetch(url, { ...(options || {}), signal: ctrl.signal });
     return res;
+  } catch (err) {
+    err.isTransportError = true;
+    throw err;
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function apiGet(params) {
-  const res = await fetchWithTimeout(SCRIPT_URL + '?' + new URLSearchParams(params).toString(), { cache: 'no-store' });
-  const data = await res.json();
-  if (isOffline) setOfflineUI(false);
-  if (data && data.error) throw new Error(data.error);
-  return data;
+async function parseApiJson(res) {
+  const txt = await res.text();
+  try {
+    return JSON.parse(txt);
+  } catch (e) {
+    throw new Error('Server returned an invalid response. Please check Apps Script Web App deployment (Access: Anyone).');
+  }
 }
+
+async function apiGet(params, retries = 1) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetchWithTimeout(SCRIPT_URL + '?' + new URLSearchParams(params).toString(), { cache: 'no-store' });
+      const data = await parseApiJson(res);
+      if (isOffline) setOfflineUI(false);
+      if (data && data.error) throw new Error(data.error);
+      return data;
+    } catch (err) {
+      lastErr = err;
+      if (!navigator.onLine || !isFetchTransportError(err) || attempt >= retries) throw err;
+      await new Promise(r => setTimeout(r, 800));
+    }
+  }
+  throw lastErr;
+}
+
 async function apiPost(payload) {
   const res = await fetchWithTimeout(SCRIPT_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(payload)
   });
-  const data = await res.json();
+  const data = await parseApiJson(res);
   if (isOffline) setOfflineUI(false);
   if (data && data.error) throw new Error(data.error);
   return data;
@@ -1121,7 +1166,7 @@ async function doSetupOwner() {
     toast('★ Owner Mode Unlocked');
     page = 'manage'; setNavActive('manage'); render();
   } catch (e) {
-    if (isNetworkError(e)) setOfflineUI(true);
+    if (!navigator.onLine) setOfflineUI(true, 'offline');
     toast('Error: ' + (e.message || e), 5000);
     btn.disabled = false; btn.textContent = 'Set & Enter';
   }
@@ -1144,7 +1189,7 @@ async function doUnlockOwner() {
     toast('★ Owner Mode Unlocked');
     render();
   } catch (e) {
-    if (isNetworkError(e)) setOfflineUI(true);
+    if (!navigator.onLine) setOfflineUI(true, 'offline');
     toast(e.message || 'Incorrect Password', 4500);
     btn.disabled = false; btn.textContent = 'Enter';
   }
@@ -1157,15 +1202,15 @@ function setNavActive(pg) {
 
 function applyCfg(data, keepSel) {
   const nowIso = localTodayIso();
-  CFG = data;
+  CFG = data || {};
   CFG.today = nowIso;
   CFG.rules = CFG.rules || {};
-  CFG.employees = CFG.employees || [];
-  CFG.holidays = CFG.holidays || [];
-  CFG.att = CFG.att || {};
-  CFG.advances = CFG.advances || [];
-  CFG.longLeaves = CFG.longLeaves || [];
-  CFG.statuses = (CFG.statuses || ['Present', 'Absent', 'Half Day', 'Paid Leave', 'Week Off', 'Holiday']).filter(s => s !== 'Skip');
+  CFG.employees = Array.isArray(CFG.employees) ? CFG.employees : [];
+  CFG.holidays = Array.isArray(CFG.holidays) ? CFG.holidays : [];
+  CFG.att = (CFG.att && typeof CFG.att === 'object') ? CFG.att : {};
+  CFG.advances = Array.isArray(CFG.advances) ? CFG.advances : [];
+  CFG.longLeaves = Array.isArray(CFG.longLeaves) ? CFG.longLeaves : [];
+  CFG.statuses = (Array.isArray(CFG.statuses) && CFG.statuses.length ? CFG.statuses : ['Present', 'Absent', 'Half Day', 'Paid Leave', 'Week Off', 'Holiday']).filter(s => s !== 'Skip');
   normalizeEmployees();
   sortLongLeaves();
 
@@ -1217,13 +1262,39 @@ function checkDayRollover() {
 
 async function syncServer(force) {
   if (!navigator.onLine) {
-    setOfflineUI(true);
+    setOfflineUI(true, 'offline');
     return false;
   }
   if (pendingWrites > 0 && !force) return true;
   setSyncing(true);
+
+  let fresh = null;
   try {
-    const fresh = await apiGet(force ? { action: 'init', force: '1' } : { action: 'init' });
+    fresh = await apiGet(force ? { action: 'init', force: '1' } : { action: 'init' }, 1);
+  } catch (e) {
+    setSyncing(false);
+    if (!navigator.onLine) {
+      setOfflineUI(true, 'offline');
+      return false;
+    }
+    if (isFetchTransportError(e)) {
+      const reason = e.name === 'AbortError'
+        ? 'Google Sheet server took too long to respond. Please tap Retry.'
+        : 'Internet is connected, but Google Sheet server could not be reached. Please retry or check Apps Script deployment.';
+      if (!CFG) setOfflineUI(true, 'server', reason);
+      else toast(reason, 4500);
+      return false;
+    }
+    setOfflineUI(false);
+    if (!CFG) {
+      $('#main').innerHTML = `<div class="card"><h3>Unable to Load Data</h3><p style="margin:6px 0 12px;color:var(--mute)">${esc(e.message || e)}</p><button class="primary" onclick="syncServer(true)">Retry</button></div>`;
+    } else if (force) {
+      toast('Sync failed: ' + (e.message || e), 4500);
+    }
+    return false;
+  }
+
+  try {
     setOfflineUI(false);
     if (pendingWrites > 0 && !force) return true;
     const had = !!CFG;
@@ -1234,13 +1305,13 @@ async function syncServer(force) {
     if (!had || force || nextSig !== prevSig) render();
     if (force) toast('Synced with Google Sheet');
     return true;
-  } catch (e) {
-    if (isNetworkError(e)) {
-      setOfflineUI(true);
-      return false;
+  } catch (uiErr) {
+    console.error('Render error:', uiErr);
+    if (!CFG) {
+      $('#main').innerHTML = `<div class="card"><h3>Display Error</h3><p style="margin:6px 0 12px;color:var(--mute)">${esc(uiErr.message || uiErr)}</p><button class="primary" onclick="syncServer(true)">Reload</button></div>`;
+    } else {
+      toast('Display error: ' + (uiErr.message || uiErr), 4500);
     }
-    if (!CFG) $('#main').innerHTML = '<div class="card">Error: ' + esc(e.message || e) + '</div>';
-    else if (force) toast('Sync failed: ' + (e.message || e), 4500);
     return false;
   } finally {
     setSyncing(false);
@@ -1250,7 +1321,7 @@ async function syncServer(force) {
 async function retryConnection() {
   const btn = $('#retryNetBtn');
   if (!navigator.onLine) {
-    setOfflineUI(true);
+    setOfflineUI(true, 'offline');
     toast('Still offline. Please check your internet connection.');
     return;
   }
@@ -1260,7 +1331,7 @@ async function retryConnection() {
   const ok = await syncServer(true);
   btn.disabled = false;
   btn.textContent = 'Retry Connection';
-  if (!ok) toast('Unable to connect. Please check your Wi-Fi or mobile data.');
+  if (!ok) toast('Still unable to connect. Please try again.');
 }
 
 function boot() {
@@ -1289,41 +1360,42 @@ function boot() {
   $('#ownerModal').onclick = e => { if (e.target.id === 'ownerModal') closeOwnerModal(); };
   $('#retryNetBtn').onclick = retryConnection;
 
-  window.addEventListener('offline', () => setOfflineUI(true));
+  window.addEventListener('offline', () => setOfflineUI(true, 'offline'));
   window.addEventListener('online', () => {
+    setOfflineUI(false);
     checkDayRollover();
     syncServer(false);
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      if (!navigator.onLine) { setOfflineUI(true); return; }
+      if (!navigator.onLine) { setOfflineUI(true, 'offline'); return; }
       const rolled = checkDayRollover();
       if (!rolled && isOffline) syncServer(false);
     }
   });
   window.addEventListener('focus', () => {
-    if (!navigator.onLine) { setOfflineUI(true); return; }
+    if (!navigator.onLine) { setOfflineUI(true, 'offline'); return; }
     checkDayRollover();
   });
   window.addEventListener('pageshow', () => {
-    if (!navigator.onLine) { setOfflineUI(true); return; }
+    if (!navigator.onLine) { setOfflineUI(true, 'offline'); return; }
     checkDayRollover();
   });
   setInterval(() => {
-    if (!navigator.onLine) { if (!isOffline) setOfflineUI(true); return; }
+    if (!navigator.onLine) { if (!isOffline) setOfflineUI(true, 'offline'); return; }
     checkDayRollover();
   }, 30000);
 
   const cached = loadLocal();
-  if (cached && cached.rules && cached.employees) {
+  if (cached && cached.rules && Array.isArray(cached.employees)) {
     applyCfg(cached, false);
     lastCfgSig = JSON.stringify(CFG);
     render();
   }
 
   if (!navigator.onLine) {
-    setOfflineUI(true);
+    setOfflineUI(true, 'offline');
   } else {
     setOfflineUI(false);
     syncServer(false);
@@ -1331,6 +1403,7 @@ function boot() {
 }
 
 function render() {
+  if (!CFG) return;
   refreshOwnerUI();
   if (page === 'mark') return renderMark();
   if (page === 'addemp') return renderAddEmp();
@@ -1572,7 +1645,7 @@ function calcEmpMonth(emp, ym, includeDays, includeSalary) {
   return out;
 }
 
-function activeEmps() { return CFG.employees.filter(e => e.status === 'Active'); }
+function activeEmps() { return (CFG && CFG.employees || []).filter(e => e.status === 'Active'); }
 
 /* =============================================================
    1. MARK ATTENDANCE (CONTINUOUS VERTICAL ALL STAFF + FULL MONTH)
@@ -1643,7 +1716,7 @@ function renderBulkDaily() {
       ${!unmarked.length ? `
         <div class="flexcol">
           <div class="locked s-Present">
-            ${emps.length ? `All ${emps.length} active employees are already marked for ${dmy(ds)}.` : 'No active employees found yet.'}
+            ${emps.length ? `All ${emps.length} active employees are already marked for ${dmy(ds)}.` : 'No active employees found yet. Use "Add New Emp" to add staff.'}
           </div>
         </div>
       ` : ''}
@@ -3263,7 +3336,7 @@ async function doChangePassword() {
     $('#np1').value = ''; $('#np2').value = '';
     toast('Owner Password Updated');
   } catch (e) {
-    if (isNetworkError(e)) setOfflineUI(true);
+    if (!navigator.onLine) setOfflineUI(true, 'offline');
     toast('Error: ' + (e.message || e), 5000);
   } finally {
     btn.disabled = false; btn.textContent = 'Update Owner Password';
