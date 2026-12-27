@@ -188,17 +188,6 @@ body.owner-mode .modes{background:#fee2e2}
 .mbtn:hover{background:#f1f5f9}
 .mbtn.active,.mbtn.active:hover{background:var(--g1);color:#fff;box-shadow:0 2px 8px rgba(15,23,42,.18)}
 
-/* Full Month: colour only for saved days */
-.calcell.todo{background:#fff;border:1px dashed #94a3b8;color:#64748b}
-.calcell.draft{background:#fff;border:2px solid #334155;color:#0f172a}
-.calcell.todo .calst i{background:#cbd5e1}.calcell.draft .calst i{background:#334155}
-.calcell.done{border-color:transparent;color:#fff;cursor:default}
-.calcell.done .calnum{color:#fff}.calcell.done .calst i{background:#fff}.calcell.done .caltag{color:#0f172a}
-.calcell.done.c-Present{background:#15803d}.calcell.done.c-Absent{background:#dc2626}
-.calcell.done.c-HalfDay{background:#b45309}.calcell.done.c-PaidLeave{background:#2563eb}
-.calcell.done.c-WeekOff{background:#7c3aed}.calcell.done.c-Holiday{background:#0f766e}
-.calcell.done.c-Skip{background:#64748b}
-
 /* ---------- cards & controls ---------- */
 .card{background:#ffffff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
 .card h3{margin:0 0 10px;font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:7px;color:var(--g1)}
@@ -2021,7 +2010,7 @@ function renderBulkMonth() {
   const keep = key === bulkMonthKey ? bulkMonthMap : {};
   bulkMonthKey = key;
   bulkMonthMap = {};
-  unmarkedDays.forEach(d => { if (keep[d.date]) bulkMonthMap[d.date] = keep[d.date]; });
+  unmarkedDays.forEach(d => { bulkMonthMap[d.date] = keep[d.date] || d.defStatus; });
 
   $('#markArea').innerHTML = `
   <div class="card">
@@ -2038,13 +2027,13 @@ function renderBulkMonth() {
       <div class="bulksum" id="bmSummary"></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span style="color:var(--mute);font-size:11.5px" id="bmHalfHint">Half Day: ${esc(halfShiftText(emp))}</span>
-        <button class="ghost" id="bmSmartBtn" style="padding:5px 10px;font-size:11.5px">Fill All Pending</button>
+        <button class="ghost" id="bmSmartBtn" style="padding:5px 10px;font-size:11.5px">Auto Defaults</button>
       </div>
     </div>` : `
     <div class="locked s-Present" style="margin-top:12px">All dates for <b>${esc(emp.name)}</b> in ${esc(ym)} (up to today) are already marked.</div>`}
-    <div class="callegend"><b>Coloured</b> = marked &amp; saved · <b>Dashed</b> = pending · <b>Dark border</b> = selected, not saved yet. Tap a date to mark it.</div>
+    <div class="callegend"><b>✓</b> = marked &amp; saved · <b>Dashed border</b> = pending (not saved yet). Tap a date to change its status.</div>
     <div id="bmCal"></div>
-    ${unmarkedDays.length ? `<div class="btnrow"><button class="primary" id="bmSaveBtn">Save Month</button></div>` : ''}`
+    ${unmarkedDays.length ? `<div class="btnrow"><button class="primary" id="bmSaveBtn">Save Month (${unmarkedDays.length} Days)</button></div>` : ''}`
     : `<div class="warn" style="margin-top:12px">No employees found yet.</div>`}
   </div>`;
 
@@ -2064,21 +2053,17 @@ function renderBulkMonth() {
     const counts = {};
     Object.values(bulkMonthMap).forEach(st => counts[st] = (counts[st] || 0) + 1);
     const el = $('#bmSummary');
-    const chosen = Object.keys(bulkMonthMap).length;
     const saved = Object.keys(CFG.att[emp.id] || {}).filter(ds => ds.slice(0, 7) === ym).length;
-    if (el) el.innerHTML = `<span class="badge s-Present">Marked: ${saved}</span><span class="badge s-NotMarked">Pending: ${unmarkedDays.length - chosen}</span>`
-      + (chosen ? `<span class="badge s-Skip">Not saved: ${chosen}</span>` : '')
+    if (el) el.innerHTML = `<span class="badge s-Skip">Marked: ${saved}</span><span class="badge s-NotMarked">Pending: ${unmarkedDays.length}</span>`
       + Object.keys(counts).map(k => `<span class="badge ${cls(k)}">${esc(k)}: ${counts[k]}</span>`).join('');
-    const save = $('#bmSaveBtn');
-    if (save) { save.disabled = !chosen; save.textContent = chosen ? `Save Month (${chosen} ${chosen === 1 ? 'Day' : 'Days'})` : 'Save Month'; }
   };
 
   const drawBmCal = () => {
     const info = {}; calcEmpMonth(emp, ym, true, false).days.forEach(d => info[d.date] = d);
     $('#bmCal').innerHTML = monthGridHtml(ym, ds => {
       const u = dayByDs[ds];
-      if (u) return { status: bulkMonthMap[ds] || 'Pending', tag: u.leave ? 'LV' : (u.holName ? 'HOL' : ''), extra: bulkMonthMap[ds] ? 'draft' : 'todo' };
-      return { status: info[ds].status, tag: (CFG.att[emp.id] || {})[ds] ? '✓' : '', extra: (CFG.att[emp.id] || {})[ds] ? 'done' : 'off' };
+      if (u) return { status: bulkMonthMap[ds], tag: u.leave ? 'LV' : (u.holName ? 'HOL' : ''), extra: 'pend' };
+      return { status: info[ds].status, tag: (CFG.att[emp.id] || {})[ds] ? '✓' : '', extra: 'off' };
     });
     document.querySelectorAll('#bmCal .calcell').forEach(c => c.onclick = () => {
       const ds = c.dataset.ds;
@@ -2094,9 +2079,8 @@ function renderBulkMonth() {
       <h3>${dmy(d.date)} · ${d.day}</h3>
       <p>${esc(emp.name)}${esc(note)}</p>
       <div class="pickgrid">${QUICK_STS.map(q => `<button type="button" class="qbtn${bulkMonthMap[d.date] === q.s ? ' on-' + q.s.replace(/\s/g,'') : ''}" data-st="${q.s}">${q.full}</button>`).join('')}</div>
-      <div class="btnrow" style="justify-content:flex-end">${bulkMonthMap[d.date] ? '<button class="ghost" id="pkClear">Clear (keep Pending)</button>' : ''}<button class="ghost" onclick="closeOwnerModal()">Close</button></div>`;
+      <div class="btnrow" style="justify-content:flex-end"><button class="ghost" onclick="closeOwnerModal()">Close</button></div>`;
     $('#ownerModal').classList.add('open');
-    if ($('#pkClear')) $('#pkClear').onclick = () => { delete bulkMonthMap[d.date]; closeOwnerModal(); drawBmCal(); };
     document.querySelectorAll('#ownerModalBody .qbtn').forEach(b => b.onclick = () => {
       bulkMonthMap[d.date] = b.dataset.st;
       closeOwnerModal();
@@ -2106,7 +2090,7 @@ function renderBulkMonth() {
 
   drawBmCal();
   if ($('#bmSmartBtn')) $('#bmSmartBtn').onclick = () => {
-    unmarkedDays.forEach(d => bulkMonthMap[d.date] = bulkMonthMap[d.date] || d.defStatus);
+    unmarkedDays.forEach(d => bulkMonthMap[d.date] = d.defStatus);
     drawBmCal();
   };
   if ($('#bmSaveBtn')) $('#bmSaveBtn').onclick = () => saveBulkMonth(emp, unmarkedDays);
