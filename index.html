@@ -454,7 +454,7 @@ body.owner-mode .stat.big span{color:#fde68a}
 .qicon.rose{background:#ffe4e6;color:#e11d48}
 .qtxt b{display:block;font-size:13.5px}
 .qtxt small{display:block;font-size:12px;color:var(--mute)}
-.hrsgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:10px}
+.hrsgrid{display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:10px}
 .hritem{display:flex;align-items:center;gap:8px}
 .hrbar{width:4px;height:30px;border-radius:4px;flex:none}
 .hritem span{display:block;font-size:11px;color:var(--mute)}
@@ -1799,7 +1799,7 @@ function calcEmpMonth(emp, ym, includeDays, includeSalary) {
   const exitDs = emp.status === 'Left' ? (emp.exitDate || '') : '';
   const empAtt = CFG.att[emp.id] || {};
   const cnt = {}; CFG.statuses.forEach(x => cnt[x] = 0);
-  let unmarked = 0, late = 0, etDays = 0, workedMins = 0, expectedMins = 0;
+  let unmarked = 0, late = 0, etDays = 0, expectedMins = 0;
   const shiftDur = (er.start != null && er.end != null && er.end > er.start) ? (er.end - er.start) : 0;
 
   const canPay = !!(includeSalary && OWNER);
@@ -1816,7 +1816,7 @@ function calcEmpMonth(emp, ym, includeDays, includeSalary) {
     const offDay = !working[dow] || !!hname;
     const note = hname ? hname : (!working[dow] ? 'Weekly off' : '');
     const e = empAtt[ds];
-    let status = '', pay = 0, isLate = false, isET = false, inS = '', outS = '', remark = '', dayMins = 0;
+    let status = '', pay = 0, isLate = false, isET = false, inS = '', outS = '', remark = '';
 
     if (joinDs && ds < joinDs) {
       status = 'Not Joined'; remark = 'Before joining date';
@@ -1827,8 +1827,6 @@ function calcEmpMonth(emp, ym, includeDays, includeSalary) {
       if (e && cnt.hasOwnProperty(e.status)) {
         status = e.status;
         inS = e.checkIn || ''; outS = e.checkOut || ''; remark = e.remark || '';
-        const im = toMin(inS), om = toMin(outS);
-        if (im != null && om != null) { dayMins = om >= im ? (om - im) : (1440 - im + om); workedMins += dayMins; }
         if (offDay && (status === 'Present' || status === 'Half Day')) {
           const f = status === 'Present' ? 1 : frac;
           cnt[hname ? 'Holiday' : 'Week Off']++;
@@ -1853,7 +1851,7 @@ function calcEmpMonth(emp, ym, includeDays, includeSalary) {
     }
 
     if (includeDays) {
-      const row = { date: ds, dayNum: d, dow, day: WEEKDAYS[dow], status, late: isLate, et: isET, note, checkIn: inS, checkOut: outS, dayMins, remark };
+      const row = { date: ds, dayNum: d, dow, day: WEEKDAYS[dow], status, late: isLate, et: isET, note, checkIn: inS, checkOut: outS, remark };
       if (canPay) row.pay = round2(pay);
       days.push(row);
     }
@@ -1874,7 +1872,7 @@ function calcEmpMonth(emp, ym, includeDays, includeSalary) {
     emp, month: ym, divisor, counts: cnt, unmarked,
     lateCount: late, freeLate: free, lateMode: s.lateMode, penaltyDays: round2(penaltyDays),
     plQuota: s.plQuota, plUnpaid, etDays: round2(etDays), payableDays: round2(payableDays),
-    workedMins, expectedMins, days
+    expectedMins, days
   };
   if (canPay) {
     const baseAmount = Math.min(rate * payableDays, salary);
@@ -3012,7 +3010,6 @@ function updateCalFooter(r) {
       <h3>Monthly Hours &amp; Summary</h3>
       <div class="hrsgrid">
         <div class="hritem"><div class="hrbar" style="background:#10b981"></div><div><span>Expected Hrs</span><b style="color:#059669">${fmtDur(r.expectedMins)}</b></div></div>
-        <div class="hritem"><div class="hrbar" style="background:#8b5cf6"></div><div><span>Worked Hrs</span><b style="color:#7c3aed">${fmtDur(r.workedMins)}</b></div></div>
       </div>
       <div class="hrpill">
         <span>Present: ${r.counts['Present']}d · Half: ${r.counts['Half Day']}d</span>
@@ -3073,7 +3070,7 @@ function drawAttReports() {
       <th>Employee</th><th>Shift</th>
       <th class="r col-p">P</th><th class="r col-a">A</th><th class="r col-hd">HD</th><th class="r col-pl">L</th>
       <th class="r col-wo">WO</th><th class="r col-h">H</th><th class="r col-et">ET</th>
-      <th class="r col-days">Days</th><th class="r">Worked</th>
+      <th class="r col-days">Days</th>
     </tr></thead><tbody>
       ${rows.map(x => `<tr class="clickrow" data-eid="${esc(x.emp.id)}">
         <td>${empNameHtml(x.emp)}${x.unmarked ? `<br><small style="color:#b27400">${x.unmarked} unmarked</small>` : ''}</td>
@@ -3083,7 +3080,6 @@ function drawAttReports() {
         <td class="r col-wo">${x.counts['Week Off']}</td><td class="r col-h">${x.counts['Holiday']}</td>
         <td class="r col-et">${x.etDays}</td>
         <td class="r col-days">${x.payableDays}</td>
-        <td class="r">${fmtDur(x.workedMins)}</td>
       </tr>`).join('')}
     </tbody></table>` : '<div class="loading">No employees found.</div>'}
   </div>
