@@ -20,7 +20,7 @@
   --side-line:#e2e8f0; --side-text:#334155; --side-mute:#64748b;
   --side-brand:#0f172a;
   --side-hover:#eef4f1; --side-hover-txt:#1d4a37;
-  --side-act-bg:#1d4a37; --side-act-bar:#22c55e; --side-act-txt:#ffffff;
+  --side-act-bg:#dcefe4; --side-act-bar:#2f7d57; --side-act-txt:#14532d;
   --side-shadow:none;
   --th-bg:#e6f0eb; --th-ink:#143d2c; --th-line:#1d4a37;
   --Present:#c9efd8; --Absent:#f8cfcd; --HalfDay:#fbe3b4; --PaidLeave:#cfe2f8; --WeekOff:#e2d6f5; --Holiday:#c6ece8;
@@ -36,7 +36,7 @@ body.owner-mode{
   --side-line:#1e293b; --side-text:#cbd5e1; --side-mute:#64748b;
   --side-brand:#fde68a;
   --side-hover:rgba(245,158,11,.12); --side-hover-txt:#ffffff;
-  --side-act-bg:#f59e0b; --side-act-bar:#fde68a; --side-act-txt:#0f172a;
+  --side-act-bg:rgba(245,158,11,.22); --side-act-bar:#f59e0b; --side-act-txt:#fde68a;
   --side-shadow:4px 0 24px rgba(0,0,0,.22);
   --th-bg:#fef3c7; --th-ink:#0f172a; --th-line:#b45309;
   --shadow:0 4px 16px rgba(153,27,27,.07);
@@ -125,10 +125,10 @@ body.owner-mode .side-owner-pill{display:flex}
 }
 .nav:hover{background:var(--side-hover);color:var(--side-hover-txt)}
 .nav.active{background:var(--side-act-bg);color:var(--side-act-txt);font-weight:600;border-left-color:var(--side-act-bar)}
-.nav[data-page="corr"].active{background:#fecaca;color:#991b1b;border-left-color:#dc2626;font-weight:700}
+.nav[data-page="corr"].active{background:#fee2e2;color:#b91c1c;border-left-color:#dc2626}
 .nav.owner-nav{color:#fcd34d}
 .nav.owner-nav:hover{background:rgba(245,158,11,.14);color:#fef3c7}
-.nav.owner-nav.active{background:#f59e0b;color:#0f172a;border-left-color:#fde68a}
+.nav.owner-nav.active{background:rgba(245,158,11,.24);color:#ffffff;border-left-color:#f59e0b}
 
 .sidefoot{margin-top:auto;padding-top:12px;border-top:1px solid var(--side-line);display:none}
 .ownerbtn{
@@ -186,7 +186,8 @@ body.owner-mode .modes{background:#fee2e2}
 .modes,body.owner-mode .modes{background:#fff;border:1px solid #cbd5e1;padding:3px;gap:3px;box-shadow:var(--shadow)}
 .mbtn{display:inline-flex;align-items:center;gap:7px;color:#475569;padding:8px 18px;font-size:13px}
 .mbtn:hover{background:#f1f5f9}
-.mbtn.active,.mbtn.active:hover{background:var(--g1);color:#fff;box-shadow:0 2px 8px rgba(15,23,42,.18)}
+.mbtn.active,.mbtn.active:hover{background:#dcefe4;color:#14532d;box-shadow:inset 0 0 0 1px #9cc7ae}
+body.owner-mode .mbtn.active,body.owner-mode .mbtn.active:hover{background:#fef3c7;color:#92400e;box-shadow:inset 0 0 0 1px #f0c36d}
 
 /* ---------- cards & controls ---------- */
 .card{background:#ffffff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
