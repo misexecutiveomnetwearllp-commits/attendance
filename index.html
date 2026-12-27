@@ -427,6 +427,12 @@ body.owner-mode .stat.big span{color:#fde68a}
 .wchk input{width:auto;margin:0;padding:0}
 .wchk.on{background:#fef3c7;border-color:var(--g2);color:var(--g1);font-weight:600}
 
+.calcell.pend{border:2px dashed currentColor}
+.calcell.off{cursor:default}
+.pickgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px}
+.pickgrid .qbtn{padding:12px}
+.callegend{font-size:12px;color:var(--mute);margin:10px 0 8px}
+
 /* ---------- Full-Width Sticky-Header Tables ---------- */
 .scroll{
   overflow:auto;
@@ -571,6 +577,7 @@ body.owner-mode .toast{background:#0f172a;border:1px solid #f59e0b;color:#fde68a
   <button class="nav" data-page="cal">Attendance Calendar</button>
   <button class="nav" data-page="rep">Attendance Reports</button>
   <button class="nav" data-page="dir">Employee Directory</button>
+  <button class="nav" data-page="corr">Correction Window</button>
 
   <div id="ownerNavBox" style="display:none">
     <div class="sep">Owner Only</div>
@@ -651,6 +658,8 @@ let lastCfgSig = '';
 let nameCountMap = {};
 let bulkDailyMap = {};
 let bulkMonthMap = {};
+let bulkMonthKey = '';
+let corrTab = 'att';
 let addEmpRows = [];
 let lvFilter = 'all';
 let isOffline = !navigator.onLine;
@@ -1519,6 +1528,7 @@ function render() {
   if (page === 'cal') return renderCalendar();
   if (page === 'rep') return renderAttReports();
   if (page === 'dir') return renderDirectory();
+  if (page === 'corr') return renderCorrection();
   if (page === 'payroll') return OWNER ? renderPayroll() : renderMark();
   if (page === 'manage') return OWNER ? renderOwnerManageEmps() : renderMark();
   if (page === 'settings') return OWNER ? renderSettings() : renderMark();
@@ -1988,17 +1998,12 @@ function renderBulkMonth() {
     }
   }
 
+  // same employee + month: keep unsaved choices across re-renders (background sync)
+  const key = selEmp + '|' + ym;
+  const keep = key === bulkMonthKey ? bulkMonthMap : {};
+  bulkMonthKey = key;
   bulkMonthMap = {};
-  unmarkedDays.forEach(d => { bulkMonthMap[d.date] = d.defStatus; });
-
-  const monthRowSub = (d, st) => {
-    const base = d.holName ? esc(d.holName) : (d.defStatus === 'Week Off' ? 'Weekly Off' : 'Working Day');
-    const lvHtml = d.leave ? ` · <span class="lvtag">On Leave: ${esc(d.leave.leaveType)}</span>` : '';
-    const ciMin = $('#bmCi') ? toMin($('#bmCi').value) : er.start;
-    const coMin = $('#bmCo') ? toMin($('#bmCo').value) : er.end;
-    if (st === 'Half Day') return `${base} · <span class="hdtag">Half: ${esc(halfShiftText(emp, ciMin, coMin))}</span>${lvHtml}`;
-    return `${base}${lvHtml}`;
-  };
+  unmarkedDays.forEach(d => { bulkMonthMap[d.date] = keep[d.date] || d.defStatus; });
 
   $('#markArea').innerHTML = `
   <div class="card">
@@ -2009,51 +2014,33 @@ function renderBulkMonth() {
       <div><label>Shift Check-Out</label><input type="time" id="bmCo" value="${minVal(er.end)}"></div>
     </div>
 
-    ${emp ? (unmarkedDays.length ? `
+    ${emp ? `
+    ${unmarkedDays.length ? `
     <div class="bulkbar" style="margin-top:12px">
       <div class="bulksum" id="bmSummary"></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span style="color:var(--mute);font-size:11.5px" id="bmHalfHint">Half Day: ${esc(halfShiftText(emp))}</span>
         <button class="ghost" id="bmSmartBtn" style="padding:5px 10px;font-size:11.5px">Auto Defaults</button>
       </div>
-    </div>
-
-    <div class="bulklist" id="bmList">
-      ${unmarkedDays.map(d => {
-        const st = bulkMonthMap[d.date];
-        return `<div class="bulkrow${d.leave ? ' changed' : ''}" data-ds="${d.date}" data-def="${d.defStatus}">
-          <div class="bulkinfo">
-            <b>${dmy(d.date)} · ${d.day}</b>
-            <small class="rsub">${monthRowSub(d, st)}</small>
-          </div>
-          <div class="qst">
-            ${QUICK_STS.map(q => `<button type="button" class="qbtn${st === q.s ? ' on-' + q.s.replace(/\s/g,'') : ''}" data-st="${q.s}"><span class="qlong">${q.full}</span><span class="qshort">${q.lbl}</span></button>`).join('')}
-          </div>
-        </div>`;
-      }).join('')}
-    </div>
-
-    <div class="btnrow"><button class="primary" id="bmSaveBtn">Save Month (${unmarkedDays.length} Days)</button></div>` : `
-    <div class="locked s-Present" style="margin-top:12px">All dates for <b>${esc(emp.name)}</b> in ${esc(ym)} (up to today) are already marked.</div>`)
+    </div>` : `
+    <div class="locked s-Present" style="margin-top:12px">All dates for <b>${esc(emp.name)}</b> in ${esc(ym)} (up to today) are already marked.</div>`}
+    <div class="callegend">Dashed box = not saved yet. Tap a date to change its status.</div>
+    <div id="bmCal"></div>
+    ${unmarkedDays.length ? `<div class="btnrow"><button class="primary" id="bmSaveBtn">Save Month (${unmarkedDays.length} Days)</button></div>` : ''}`
     : `<div class="warn" style="margin-top:12px">No employees found yet.</div>`}
   </div>`;
 
   $('#bmEmp').onchange = () => { selEmp = $('#bmEmp').value; renderBulkMonth(); };
   $('#bmYm').onchange = () => { window._ym = $('#bmYm').value; renderBulkMonth(); };
+  if (!emp || !ym) return;
 
   const dayByDs = {}; unmarkedDays.forEach(d => dayByDs[d.date] = d);
-  const refreshHalfHints = () => {
-    const ciM = toMin($('#bmCi').value), coM = toMin($('#bmCo').value);
+  const refreshHalfHint = () => {
     const hint = $('#bmHalfHint');
-    if (hint && emp) hint.textContent = 'Half Day: ' + halfShiftText(emp, ciM, coM);
-    document.querySelectorAll('#bmList .bulkrow').forEach(row => {
-      const ds = row.dataset.ds, st = bulkMonthMap[ds];
-      const sub = row.querySelector('.rsub');
-      if (sub && dayByDs[ds]) sub.innerHTML = monthRowSub(dayByDs[ds], st);
-    });
+    if (hint) hint.textContent = 'Half Day: ' + halfShiftText(emp, toMin($('#bmCi').value), toMin($('#bmCo').value));
   };
-  $('#bmCi').oninput = refreshHalfHints;
-  $('#bmCo').oninput = refreshHalfHints;
+  $('#bmCi').oninput = refreshHalfHint;
+  $('#bmCo').oninput = refreshHalfHint;
 
   const refreshBmSummary = () => {
     const counts = {};
@@ -2061,36 +2048,60 @@ function renderBulkMonth() {
     const el = $('#bmSummary');
     if (el) el.innerHTML = Object.keys(counts).map(k => `<span class="badge ${cls(k)}">${esc(k)}: ${counts[k]}</span>`).join(' ');
   };
-  refreshBmSummary();
 
-  if ($('#bmList')) {
-    $('#bmList').onclick = e => {
-      const btn = e.target.closest('.qbtn');
-      if (!btn) return;
-      const row = btn.closest('.bulkrow');
-      const ds = row.dataset.ds, st = btn.dataset.st;
-      bulkMonthMap[ds] = st;
-      row.classList.toggle('changed', st !== row.dataset.def);
-      const sub = row.querySelector('.rsub');
-      if (sub && dayByDs[ds]) sub.innerHTML = monthRowSub(dayByDs[ds], st);
-      row.querySelectorAll('.qbtn').forEach(b => { b.className = 'qbtn' + (b.dataset.st === st ? ' on-' + st.replace(/\s/g,'') : ''); });
-      refreshBmSummary();
-    };
-  }
-  if ($('#bmSmartBtn')) {
-    $('#bmSmartBtn').onclick = () => {
-      document.querySelectorAll('#bmList .bulkrow').forEach(row => {
-        const ds = row.dataset.ds, st = row.dataset.def;
-        bulkMonthMap[ds] = st;
-        row.classList.toggle('changed', !!(dayByDs[ds] && dayByDs[ds].leave));
-        const sub = row.querySelector('.rsub');
-        if (sub && dayByDs[ds]) sub.innerHTML = monthRowSub(dayByDs[ds], st);
-        row.querySelectorAll('.qbtn').forEach(b => { b.className = 'qbtn' + (b.dataset.st === st ? ' on-' + st.replace(/\s/g,'') : ''); });
-      });
-      refreshBmSummary();
-    };
-  }
+  const drawBmCal = () => {
+    const info = {}; calcEmpMonth(emp, ym, true, false).days.forEach(d => info[d.date] = d);
+    $('#bmCal').innerHTML = monthGridHtml(ym, ds => {
+      const u = dayByDs[ds];
+      if (u) return { status: bulkMonthMap[ds], tag: u.leave ? 'LV' : (u.holName ? 'HOL' : ''), extra: 'pend' };
+      return { status: info[ds].status, tag: info[ds].et ? 'ET' : info[ds].late ? 'LATE' : '', extra: 'off' };
+    });
+    document.querySelectorAll('#bmCal .calcell').forEach(c => c.onclick = () => {
+      const ds = c.dataset.ds;
+      if (dayByDs[ds]) pickStatus(dayByDs[ds]);
+      else if ((CFG.att[emp.id] || {})[ds]) toast('Already saved. Change it in Correction Window.');
+    });
+    refreshBmSummary();
+  };
+
+  const pickStatus = d => {
+    const note = d.holName ? ' · ' + d.holName : (d.leave ? ' · On Leave: ' + d.leave.leaveType : '');
+    $('#ownerModalBody').innerHTML = `
+      <h3>${dmy(d.date)} · ${d.day}</h3>
+      <p>${esc(emp.name)}${esc(note)}</p>
+      <div class="pickgrid">${QUICK_STS.map(q => `<button type="button" class="qbtn${bulkMonthMap[d.date] === q.s ? ' on-' + q.s.replace(/\s/g,'') : ''}" data-st="${q.s}">${q.full}</button>`).join('')}</div>
+      <div class="btnrow" style="justify-content:flex-end"><button class="ghost" onclick="closeOwnerModal()">Close</button></div>`;
+    $('#ownerModal').classList.add('open');
+    document.querySelectorAll('#ownerModalBody .qbtn').forEach(b => b.onclick = () => {
+      bulkMonthMap[d.date] = b.dataset.st;
+      closeOwnerModal();
+      drawBmCal();
+    });
+  };
+
+  drawBmCal();
+  if ($('#bmSmartBtn')) $('#bmSmartBtn').onclick = () => {
+    unmarkedDays.forEach(d => bulkMonthMap[d.date] = d.defStatus);
+    drawBmCal();
+  };
   if ($('#bmSaveBtn')) $('#bmSaveBtn').onclick = () => saveBulkMonth(emp, unmarkedDays);
+}
+
+/* ---------- Shared Month Calendar Grid ---------- */
+function monthGridHtml(ym, cellFn) {
+  const [y, m] = ym.split('-').map(Number);
+  const dim = new Date(y, m, 0).getDate();
+  const lead = (new Date(y, m - 1, 1, 12).getDay() + 6) % 7;
+  let cells = '<div class="calempty"></div>'.repeat(lead);
+  for (let d = 1; d <= dim; d++) {
+    const ds = ym + '-' + pad2(d);
+    const c = cellFn(ds);
+    cells += `<div class="calcell c-${c.status.replace(/\s/g,'')} ${c.extra || ''}" data-ds="${ds}">
+      <div class="calnum"><span>${d}</span>${c.tag ? `<span class="caltag">${c.tag}</span>` : ''}</div>
+      <div class="calst"><i></i><span>${esc(c.status === 'Not Marked' ? 'Unmarked' : c.status)}</span></div>
+    </div>`;
+  }
+  return `<div class="calhead">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((w, i) => `<span${i >= 5 ? ' class="wknd"' : ''}>${w}</span>`).join('')}</div><div class="calgrid">${cells}</div>`;
 }
 
 function saveBulkMonth(emp, unmarkedDays) {
@@ -2975,6 +2986,228 @@ function renderDirectory() {
 }
 
 /* =============================================================
+   CORRECTION WINDOW (STAFF + OWNER)
+   ============================================================= */
+function renderCorrection() {
+  const tabs = [['att', 'Attendance'], ['adv', 'Advances'], ['emp', 'Delete Employee']];
+  $('#main').innerHTML = `
+  <div class="bar">
+    <div class="barleft">
+      <h2>Correction Window</h2>
+      <div class="modes">${tabs.map(t => `<button class="mbtn${corrTab === t[0] ? ' active' : ''}" data-ct="${t[0]}">${t[1]}</button>`).join('')}</div>
+    </div>
+    <button class="ghost" id="refBtn">Sync</button>
+  </div>
+  <div id="corrArea"></div>`;
+  $('#refBtn').onclick = () => syncServer(true);
+  document.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { corrTab = b.dataset.ct; renderCorrection(); });
+  if (corrTab === 'adv') drawCorrAdv();
+  else if (corrTab === 'emp') drawCorrEmp();
+  else drawCorrAtt();
+}
+
+function drawCorrAtt() {
+  const ym = window._ym || ymNow();
+  const emps = CFG.employees;
+  if (!emps.some(e => e.id === selEmp)) selEmp = (emps[0] || {}).id || '';
+  const emp = emps.find(e => e.id === selEmp);
+  $('#corrArea').innerHTML = `
+  <div class="card">
+    <div class="grid2">
+      <div><label>Employee</label><select id="crEmp">${emps.map(e => `<option value="${esc(e.id)}"${e.id === selEmp ? ' selected' : ''}>${esc(empLabel(e))}${e.status === 'Left' ? ' (Left)' : ''}</option>`).join('')}</select></div>
+      <div><label>Month</label><input type="month" id="crYm" value="${ym}" max="${ymNow()}"></div>
+    </div>
+    <div class="callegend">Tap a marked date to correct or remove it.</div>
+    <div id="crCal"></div>
+  </div>`;
+  $('#crEmp').onchange = () => { selEmp = $('#crEmp').value; drawCorrAtt(); };
+  $('#crYm').onchange = () => { window._ym = $('#crYm').value; drawCorrAtt(); };
+  if (!emp || !ym) return;
+  const info = {}; calcEmpMonth(emp, ym, true, false).days.forEach(d => info[d.date] = d);
+  const att = CFG.att[emp.id] || {};
+  $('#crCal').innerHTML = monthGridHtml(ym, ds => ({
+    status: info[ds].status,
+    tag: info[ds].et ? 'ET' : info[ds].late ? 'LATE' : '',
+    extra: att[ds] ? '' : 'off'
+  }));
+  document.querySelectorAll('#crCal .calcell').forEach(c => c.onclick = () => {
+    const ds = c.dataset.ds;
+    if ((CFG.att[emp.id] || {})[ds]) openAttEditor(emp, ds);
+    else toast('Not marked yet. Use Mark Attendance.');
+  });
+}
+
+function openAttEditor(emp, ds) {
+  const rec = CFG.att[emp.id][ds];
+  const remark = String(rec.remark || '').split(' | ').filter(x => !/^auto half day/i.test(x)).join(' | ');
+  $('#ownerModalBody').innerHTML = `
+    <h3>Correct ${dmy(ds)}</h3>
+    <p>${esc(empLabel(emp))} · Now: <b>${esc(rec.status)}</b></p>
+    <div class="fgrp"><label>Status</label><select id="edSt">${CFG.statuses.map(s => `<option${s === rec.status ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+    <div class="fgrp"><label>Check-In</label><input type="time" id="edIn" value="${minVal(toMin(rec.checkIn))}"></div>
+    <div class="fgrp"><label>Check-Out</label><input type="time" id="edOut" value="${minVal(toMin(rec.checkOut))}"></div>
+    <div class="fgrp"><label>Remark</label><input type="text" id="edRem" value="${esc(remark)}"></div>
+    <div class="btnrow" style="justify-content:flex-end">
+      <button class="danger" id="edDel">Remove Entry</button>
+      <button class="ghost" onclick="closeOwnerModal()">Cancel</button>
+      <button class="primary" id="edSave">Save</button>
+    </div>`;
+  $('#ownerModal').classList.add('open');
+
+  const syncTimes = fill => {
+    const st = $('#edSt').value, worked = st === 'Present' || st === 'Half Day';
+    $('#edIn').disabled = $('#edOut').disabled = !worked;
+    if (!fill) return;
+    const t = st === 'Half Day' ? empHalfShift(emp) : empShift(emp);
+    $('#edIn').value = worked ? minVal(t.start) : '';
+    $('#edOut').value = worked ? minVal(t.end) : '';
+  };
+  $('#edSt').onchange = () => syncTimes(true);
+  syncTimes(false);
+
+  $('#edSave').onclick = () => {
+    if (!ensureOnline()) return;
+    const status = $('#edSt').value;
+    const worked = status === 'Present' || status === 'Half Day';
+    const checkIn = worked ? $('#edIn').value : '', checkOut = worked ? $('#edOut').value : '';
+    const text = toSentenceCase($('#edRem').value);
+    const working = (CFG.rules || {}).working || [true,true,true,true,true,true,true];
+    const offDay = !working[new Date(ds + 'T12:00:00').getDay()] || !!holNameClient(ds);
+    const inMin = toMin(checkIn), start = empShift(emp).start;
+    const late = status === 'Present' && !offDay && start != null && inMin != null && inMin > start;
+    CFG.att[emp.id][ds] = { status, checkIn: minStr(inMin), checkOut: minStr(toMin(checkOut)), late, remark: text };
+    saveLocal(); updateAppBadge(); closeOwnerModal(); toast('Attendance corrected'); render();
+    enqueueWrite(
+      () => apiPost({ action: 'updateAttendance', empId: emp.id, date: ds, status, checkIn, checkOut, remark: text }),
+      () => { CFG.att[emp.id][ds] = rec; saveLocal(); updateAppBadge(); render(); }
+    );
+  };
+
+  $('#edDel').onclick = () => {
+    if (!ensureOnline()) return;
+    if (!confirm(`Remove attendance of ${emp.name} for ${dmy(ds)}?`)) return;
+    delete CFG.att[emp.id][ds];
+    saveLocal(); updateAppBadge(); closeOwnerModal(); toast('Entry removed'); render();
+    enqueueWrite(
+      () => apiPost({ action: 'deleteAttendance', empId: emp.id, date: ds }),
+      () => { CFG.att[emp.id] = CFG.att[emp.id] || {}; CFG.att[emp.id][ds] = rec; saveLocal(); updateAppBadge(); render(); }
+    );
+  };
+}
+
+function drawCorrAdv() {
+  const ym = window._ym || ymNow();
+  const list = getCombinedAdvances(ym, !!OWNER);
+  const empById = {}; CFG.employees.forEach(e => empById[e.id] = e);
+  $('#corrArea').innerHTML = `
+  <div class="card">
+    <div class="grid4"><div><label>Month</label><input type="month" id="crAdvYm" value="${ym}"></div></div>
+  </div>
+  <div class="card scroll">
+    ${list.length ? `<table><thead><tr><th>Date</th><th>Employee</th><th>Note</th><th class="r">Amount</th><th class="r">Action</th></tr></thead><tbody>
+      ${list.map(a => `<tr>
+        <td>${dmy(a.date)}</td>
+        <td>${empById[a.empId] ? empNameHtml(empById[a.empId]) : esc(a.name || a.empId)}</td>
+        <td>${esc(a.note) || '-'}</td>
+        <td class="r col-adv">${money(a.amount)}</td>
+        <td class="r" style="white-space:nowrap">
+          ${a.src === 'sheet' ? `<button class="ghost" data-eadv="${esc(a.id)}">Edit</button>` : ''}
+          <button class="danger" data-dadv="${esc(a.id)}" data-src="${a.src}">Delete</button>
+        </td>
+      </tr>`).join('')}
+    </tbody></table>` : '<div class="loading">No advances recorded for this month.</div>'}
+  </div>`;
+  $('#crAdvYm').onchange = () => { window._ym = $('#crAdvYm').value; drawCorrAdv(); };
+  document.querySelectorAll('[data-eadv]').forEach(b => b.onclick = () => openAdvEditor(b.dataset.eadv));
+  document.querySelectorAll('[data-dadv]').forEach(b => b.onclick = () => {
+    if (!confirm('Remove this advance entry?')) return;
+    if (b.dataset.src === 'vault') return ownerDeleteAdvance(b.dataset.dadv, 'vault');
+    if (!ensureOnline()) return;
+    const backup = CFG.advances.slice();
+    const old = backup.find(x => x.id === b.dataset.dadv);
+    CFG.advances = backup.filter(x => x !== old);
+    saveLocal(); toast('Advance Removed'); render();
+    enqueueWrite(
+      () => apiPost({ action: 'deleteAdvance', id: old.id, empId: old.empId }),
+      () => { CFG.advances = backup; saveLocal(); render(); }
+    );
+  });
+}
+
+function openAdvEditor(advId) {
+  const old = (CFG.advances || []).find(a => a.id === advId);
+  if (!old) return;
+  $('#ownerModalBody').innerHTML = `
+    <h3>Edit Advance</h3>
+    <p>${esc(old.name || old.empId)}</p>
+    <div class="fgrp"><label>Date (dd/mm/yyyy)</label>${dateFieldHtml('eaDate', 'eaDatePick', old.date, localTodayIso())}</div>
+    <div class="fgrp"><label>Amount</label><input type="number" id="eaAmt" min="0" value="${old.amount}"></div>
+    <div class="fgrp"><label>Note</label><input type="text" id="eaNote" value="${esc(old.note)}"></div>
+    <div class="btnrow" style="justify-content:flex-end">
+      <button class="ghost" onclick="closeOwnerModal()">Cancel</button>
+      <button class="primary" id="eaSave">Save</button>
+    </div>`;
+  $('#ownerModal').classList.add('open');
+  bindDateField('eaDate', 'eaDatePick', null, localTodayIso());
+  $('#eaSave').onclick = () => {
+    if (!ensureOnline()) return;
+    const date = dmyToIso($('#eaDate').value), amount = round2(Number($('#eaAmt').value)), note = toSentenceCase($('#eaNote').value);
+    if (!date || date > localTodayIso()) return toast('Enter a valid date (not in future).');
+    if (!(amount > 0)) return toast('Enter a valid advance amount.');
+    const backup = CFG.advances.slice();
+    CFG.advances = backup.map(a => a.id === advId ? { ...a, date, amount, note } : a);
+    saveLocal(); closeOwnerModal(); toast('Advance Updated'); window._ym = date.slice(0, 7); render();
+    enqueueWrite(
+      () => apiPost({ action: 'updateAdvance', id: advId, empId: old.empId, date, amount, note }),
+      () => { CFG.advances = backup; saveLocal(); render(); }
+    );
+  };
+}
+
+function drawCorrEmp() {
+  $('#corrArea').innerHTML = `
+  <div class="warn">Delete removes the employee with all attendance, advances and long leaves. A copy is kept in the "DeletedData" tab of the Google Sheet.</div>
+  <div class="card scroll">
+    ${CFG.employees.length ? `<table><thead><tr><th>Name</th><th>Role</th><th>Status</th><th class="r">Action</th></tr></thead><tbody>
+      ${CFG.employees.map(e => `<tr><td>${empNameHtml(e)}</td><td>${esc(e.role) || '-'}</td>
+        <td><span class="badge s-${e.status}">${e.status}</span></td>
+        <td class="r"><button class="danger" data-demp="${esc(e.id)}">Delete</button></td></tr>`).join('')}
+    </tbody></table>` : '<div class="loading">No employees added yet.</div>'}
+  </div>`;
+  document.querySelectorAll('[data-demp]').forEach(b => b.onclick = () => OWNER ? promptDeleteEmp(b.dataset.demp) : staffDeleteEmp(b.dataset.demp));
+}
+
+function staffDeleteEmp(empId) {
+  if (!ensureOnline()) return;
+  const emp = CFG.employees.find(e => e.id === empId);
+  if (!emp) return;
+  $('#ownerModalBody').innerHTML = `
+    <h3>Delete ${esc(empLabel(emp))}?</h3>
+    <div class="delbox">All attendance, advances and long leaves of this employee will be removed.</div>
+    <div class="fgrp"><label>Type the name <b>${esc(emp.name)}</b> to confirm</label><input type="text" id="sdName" autocomplete="off"></div>
+    <div class="btnrow" style="justify-content:flex-end">
+      <button class="ghost" onclick="closeOwnerModal()">Cancel</button>
+      <button class="danger" id="sdGo">Delete</button>
+    </div>`;
+  $('#ownerModal').classList.add('open');
+  $('#sdGo').onclick = () => {
+    if (!ensureOnline()) return;
+    const typed = $('#sdName').value.trim();
+    if (typed.toLowerCase() !== emp.name.trim().toLowerCase()) return toast('Name does not match.');
+    closeOwnerModal(); toast('Deleting...');
+    // not optimistic: screen changes only after the sheet confirms
+    enqueueWrite(async () => {
+      await apiPost({ action: 'deleteEmployee', empId, confirmName: typed, deleteAttendance: true });
+      CFG.employees = CFG.employees.filter(e => e.id !== empId);
+      CFG.advances = (CFG.advances || []).filter(a => a.empId !== empId);
+      CFG.longLeaves = (CFG.longLeaves || []).filter(l => l.empId !== empId);
+      delete CFG.att[empId];
+      normalizeEmployees(); saveLocal(); updateAppBadge(); toast('Employee deleted'); render();
+    });
+  };
+}
+
+/* =============================================================
    8. OWNER ONLY: SALARY & PAYROLL
    ============================================================= */
 function renderPayroll() {
@@ -3268,7 +3501,7 @@ function promptDeleteEmp(empId) {
     updateAppBadge();
     closeOwnerModal();
     toast(delAtt ? 'Employee & complete history deleted' : 'Employee deleted');
-    renderOwnerManageEmps();
+    render();
 
     enqueueWrite(
       async () => {
