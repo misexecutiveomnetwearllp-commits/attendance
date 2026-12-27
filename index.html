@@ -189,6 +189,39 @@ body.owner-mode .modes{background:#fee2e2}
 .mbtn.active,.mbtn.active:hover{background:#dcefe4;color:#14532d;box-shadow:inset 0 0 0 1px #9cc7ae}
 body.owner-mode .mbtn.active,body.owner-mode .mbtn.active:hover{background:#fef3c7;color:#92400e;box-shadow:inset 0 0 0 1px #f0c36d}
 
+/* ---------- Date / Month picker ---------- */
+.datewrap input[type=text]{cursor:pointer;caret-color:transparent}
+.calbtn input[type=date]{pointer-events:none}
+.pickbtn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8.5px 11px;border:1.5px solid #cbd5e1;border-radius:9px;background:#fff;color:var(--ink);font:500 14px inherit;font-family:inherit;cursor:pointer;text-align:left}
+.pickbtn:hover{border-color:var(--g1)}
+.pickbtn svg{color:var(--g1);flex:none}
+.dp-bg{position:fixed;inset:0;z-index:100}
+.dp{position:fixed;width:308px;max-width:calc(100vw - 16px);background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 18px 48px rgba(15,23,42,.18);padding:14px;user-select:none}
+.dp-head{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+.dp button{font-family:inherit;cursor:pointer;border:0;background:transparent;color:var(--ink);border-radius:9px}
+.dp button:hover:not(:disabled){background:#eef4f1}
+.dp button:disabled{color:#cbd5e1;cursor:default}
+.dp-title{display:flex;gap:2px;margin-right:auto}
+.dp-title button{font-size:15px;font-weight:700;padding:6px 8px;color:var(--g1)}
+.dp .dp-nav{width:32px;height:32px;font-size:20px;line-height:1;border:1px solid #e2e8f0}
+.dp-days{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.dp-days span{font-size:11px;font-weight:700;color:var(--mute);padding:4px 0}
+.dp-days button{height:36px;font-size:13.5px}
+.dp-cells{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.dp-cells button{height:46px;font-size:13.5px;font-weight:600}
+.dp .today{box-shadow:inset 0 0 0 1.5px var(--g1)}
+.dp .sel,.dp .sel:hover:not(:disabled){background:var(--g1);color:#fff}
+.dp-foot{display:flex;justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0}
+.dp-foot button{font-size:13px;font-weight:600;color:var(--g1);padding:7px 10px}
+@media(max-width:600px){
+  .dp-bg{background:rgba(15,23,42,.45)}
+  .dp{left:0!important;right:0;top:auto!important;bottom:0;width:100%;max-width:none;border-radius:20px 20px 0 0;padding:18px 14px 24px}
+  .dp-days button{height:44px;font-size:15px}
+  .dp-cells button{height:54px}
+}
+.calcell.blank .calst i{display:none}
+.calcell.blank{background:#fff;border:1px dashed #cbd5e1}
+
 /* ---------- cards & controls ---------- */
 .card{background:#ffffff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
 .card h3{margin:0 0 10px;font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:7px;color:var(--g1)}
@@ -1089,6 +1122,120 @@ function halfShiftText(emp, customStart, customEnd) {
   return (ht.start != null ? minStr(ht.start) : '-') + ' – ' + (ht.end != null ? minStr(ht.end) : '-');
 }
 
+/* ---------- Custom Date / Month Picker (select only, no typing) ---------- */
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const ICON_CAL = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>';
+let closePicker = () => {};
+
+/* mode 'date' works with yyyy-mm-dd, mode 'month' with yyyy-mm */
+function openPicker({ anchor, mode, value, max, allowEmpty, onPick }) {
+  closePicker();
+  const today = localTodayIso();
+  const base = value || (max && today > max ? max : today);
+  let y = Number(base.slice(0, 4)), m = Number(base.slice(5, 7)) - 1;
+  let view = mode === 'month' ? 'months' : 'days';
+  const bg = document.createElement('div');
+  bg.className = 'dp-bg';
+  bg.innerHTML = '<div class="dp" role="dialog" aria-label="Select date"></div>';
+  document.body.appendChild(bg);
+  const box = bg.firstChild;
+  const onKey = e => { if (e.key === 'Escape') closePicker(); };
+  document.addEventListener('keydown', onKey);
+  closePicker = () => { bg.remove(); document.removeEventListener('keydown', onKey); closePicker = () => {}; };
+  const done = v => { closePicker(); onPick(v); };
+  const tooLate = v => !!max && v > max.slice(0, v.length);
+
+  const place = () => {
+    const r = anchor.getBoundingClientRect(), h = box.offsetHeight;
+    box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
+    box.style.top = (r.bottom + h + 8 < window.innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6)) + 'px';
+  };
+
+  const draw = () => {
+    let body = '';
+    if (view === 'days') {
+      const lead = (new Date(y, m, 1, 12).getDay() + 6) % 7, dim = new Date(y, m + 1, 0).getDate();
+      body = '<div class="dp-days">' + ['Mo','Tu','We','Th','Fr','Sa','Su'].map(d => `<span>${d}</span>`).join('') + '<span></span>'.repeat(lead);
+      for (let d = 1; d <= dim; d++) {
+        const ds = y + '-' + pad2(m + 1) + '-' + pad2(d);
+        body += `<button type="button" data-v="${ds}" class="${ds === value ? 'sel' : ds === today ? 'today' : ''}"${tooLate(ds) ? ' disabled' : ''}>${d}</button>`;
+      }
+      body += '</div>';
+    } else if (view === 'months') {
+      body = '<div class="dp-cells">' + MONTH_NAMES.map((n, i) => {
+        const v = y + '-' + pad2(i + 1);
+        return `<button type="button" data-mon="${i}" class="${(value || '').slice(0, 7) === v ? 'sel' : today.slice(0, 7) === v ? 'today' : ''}"${tooLate(v) ? ' disabled' : ''}>${n.slice(0, 3)}</button>`;
+      }).join('') + '</div>';
+    } else {
+      const from = y - (y % 12);
+      body = '<div class="dp-cells">' + Array.from({ length: 12 }, (_, i) => from + i).map(yr => `<button type="button" data-yr="${yr}" class="${yr === y ? 'sel' : ''}"${tooLate(String(yr)) ? ' disabled' : ''}>${yr}</button>`).join('') + '</div>';
+    }
+    box.innerHTML = `
+      <div class="dp-head">
+        <div class="dp-title">${view === 'days' ? `<button type="button" data-view="months">${MONTH_NAMES[m]}</button>` : ''}<button type="button" data-view="years">${y}</button></div>
+        <button type="button" class="dp-nav" data-step="-1" aria-label="Previous">&#8249;</button>
+        <button type="button" class="dp-nav" data-step="1" aria-label="Next">&#8250;</button>
+      </div>${body}
+      <div class="dp-foot">
+        <button type="button" data-act="today">${mode === 'month' ? 'This Month' : 'Today'}</button>
+        ${allowEmpty ? '<button type="button" data-act="clear">Clear</button>' : ''}
+        <button type="button" data-act="close">Close</button>
+      </div>`;
+    place();
+  };
+
+  bg.onclick = e => {
+    if (e.target === bg) return closePicker();
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    const d = b.dataset;
+    if (d.v) return done(d.v);
+    if (d.mon !== undefined) {
+      m = Number(d.mon);
+      if (mode === 'month') return done(y + '-' + pad2(m + 1));
+      view = 'days';
+    }
+    else if (d.yr) { y = Number(d.yr); view = 'months'; }
+    else if (d.view) view = d.view;
+    else if (d.step) {
+      const step = Number(d.step);
+      if (view === 'days') { const n = new Date(y, m + step, 1, 12); y = n.getFullYear(); m = n.getMonth(); }
+      else y += view === 'years' ? step * 12 : step;
+    }
+    else if (d.act === 'today') { const t = max && today > max ? max : today; return done(mode === 'month' ? t.slice(0, 7) : t); }
+    else if (d.act === 'clear') return done('');
+    else return closePicker();
+    draw();
+  };
+  draw();
+}
+
+/* Replace every native month box with a button that opens the picker */
+function enhanceMonthInputs() {
+  document.querySelectorAll('input[type=month]:not([data-mp])').forEach(input => {
+    input.dataset.mp = '1';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pickbtn';
+    btn.style.cssText = input.style.cssText;
+    const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    const label = () => {
+      const v = native.get.call(input);
+      btn.innerHTML = `<span>${v ? MONTH_NAMES[Number(v.slice(5, 7)) - 1] + ' ' + v.slice(0, 4) : 'Select month'}</span>${ICON_CAL}`;
+    };
+    // keep the label correct when the code sets the value itself
+    Object.defineProperty(input, 'value', { get: () => native.get.call(input), set: v => { native.set.call(input, v); label(); } });
+    label();
+    input.style.display = 'none';
+    input.after(btn);
+    btn.onclick = () => openPicker({
+      anchor: btn, mode: 'month', value: input.value, max: input.max,
+      onPick: v => { input.value = v; input.dispatchEvent(new Event('change')); }
+    });
+  });
+}
+new MutationObserver(enhanceMonthInputs).observe(document.body, { childList: true, subtree: true });
+
 /* ---------- dd/mm/yyyy date field ---------- */
 const dmy = s => s ? s.split('-').reverse().join('/') : '';
 function dmyToIso(s) {
@@ -1100,19 +1247,13 @@ function dmyToIso(s) {
   if (dt.getFullYear() !== yyyy || dt.getMonth() !== mm - 1 || dt.getDate() !== dd) return null;
   return String(yyyy).padStart(4, '0') + '-' + pad2(mm) + '-' + pad2(dd);
 }
-function maskDmy(el) {
-  let v = el.value.replace(/\D/g, '').slice(0, 8);
-  if (v.length > 4) v = v.slice(0, 2) + '/' + v.slice(2, 4) + '/' + v.slice(4);
-  else if (v.length > 2) v = v.slice(0, 2) + '/' + v.slice(2);
-  el.value = v;
-}
 function dateFieldHtml(txtId, pickId, isoVal, maxIso) {
   return `
     <div class="datewrap">
-      <input type="text" id="${txtId}" autocomplete="off" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${dmy(isoVal)}">
+      <input type="text" id="${txtId}" readonly inputmode="none" autocomplete="off" placeholder="Select date" value="${dmy(isoVal)}">
       <span class="calbtn" title="Pick date">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-        <input type="date" id="${pickId}" autocomplete="off" value="${isoVal || ''}"${maxIso ? ` max="${maxIso}"` : ''}>
+        <input type="date" tabindex="-1" id="${pickId}" autocomplete="off" value="${isoVal || ''}"${maxIso ? ` max="${maxIso}"` : ''}>
       </span>
     </div>`;
 }
@@ -1124,33 +1265,17 @@ function bindDateField(txtId, pickId, onChangeIso, maxIso, allowEmpty) {
     txt.value = dmy(iso); pick.value = iso;
     if (onChangeIso) onChangeIso(iso);
   };
-  pick.onchange = () => {
-    if (pick.value) applyIso(pick.value);
-    else if (allowEmpty) { txt.value = ''; if (onChangeIso) onChangeIso(''); }
-  };
-  txt.oninput = () => {
-    maskDmy(txt);
-    if (allowEmpty && txt.value.trim() === '') {
-      pick.value = '';
+  const open = () => openPicker({
+    anchor: txt, mode: 'date', value: pick.value, max: maxIso, allowEmpty,
+    onPick: iso => {
+      if (iso) return applyIso(iso);
+      txt.value = ''; pick.value = '';
       if (onChangeIso) onChangeIso('');
-      return;
     }
-    if (txt.value.length === 10) {
-      const iso = dmyToIso(txt.value);
-      if (iso) applyIso(iso);
-    }
-  };
-  txt.onblur = () => {
-    if (allowEmpty && txt.value.trim() === '') {
-      pick.value = '';
-      if (onChangeIso) onChangeIso('');
-      return;
-    }
-    const iso = dmyToIso(txt.value);
-    if (iso) applyIso(iso);
-    else if (pick.value) txt.value = dmy(pick.value);
-    else if (allowEmpty) txt.value = '';
-  };
+  });
+  txt.onclick = open;
+  txt.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+  txt.parentElement.querySelector('.calbtn').onclick = open;
 }
 
 /* ---------- Single Pending Badge (Only on Mark Attendance) ---------- */
@@ -1837,7 +1962,7 @@ function renderBulkDaily() {
   $('#markArea').innerHTML = `
   <div class="card">
     <div class="topmarkrow">
-      <div class="datecol"><label>Date (dd/mm/yyyy)</label>${dateFieldHtml('bdDate', 'bdDatePick', ds, nowIso)}</div>
+      <div class="datecol"><label>Date</label>${dateFieldHtml('bdDate', 'bdDatePick', ds, nowIso)}</div>
       ${!unmarked.length ? `
         <div class="flexcol">
           <div class="locked s-Present">
@@ -2011,7 +2136,7 @@ function renderBulkMonth() {
   const keep = key === bulkMonthKey ? bulkMonthMap : {};
   bulkMonthKey = key;
   bulkMonthMap = {};
-  unmarkedDays.forEach(d => { bulkMonthMap[d.date] = keep[d.date] || d.defStatus; });
+  unmarkedDays.forEach(d => { bulkMonthMap[d.date] = keep[d.date] !== undefined ? keep[d.date] : d.defStatus; });
 
   $('#markArea').innerHTML = `
   <div class="card">
@@ -2029,6 +2154,7 @@ function renderBulkMonth() {
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span style="color:var(--mute);font-size:11.5px" id="bmHalfHint">Half Day: ${esc(halfShiftText(emp))}</span>
         <button class="ghost" id="bmSmartBtn" style="padding:5px 10px;font-size:11.5px">Auto Defaults</button>
+        <button class="ghost" id="bmClearBtn" style="padding:5px 10px;font-size:11.5px">Clear All</button>
       </div>
     </div>` : `
     <div class="locked s-Present" style="margin-top:12px">All dates for <b>${esc(emp.name)}</b> in ${esc(ym)} (up to today) are already marked.</div>`}
@@ -2052,8 +2178,11 @@ function renderBulkMonth() {
 
   const refreshBmSummary = () => {
     const counts = {};
-    Object.values(bulkMonthMap).forEach(st => counts[st] = (counts[st] || 0) + 1);
+    Object.values(bulkMonthMap).filter(Boolean).forEach(st => counts[st] = (counts[st] || 0) + 1);
     const el = $('#bmSummary');
+    const chosen = Object.values(bulkMonthMap).filter(Boolean).length;
+    const save = $('#bmSaveBtn');
+    if (save) { save.disabled = !chosen; save.textContent = `Save Month (${chosen} ${chosen === 1 ? 'Day' : 'Days'})`; }
     const saved = Object.keys(CFG.att[emp.id] || {}).filter(ds => ds.slice(0, 7) === ym).length;
     if (el) el.innerHTML = `<span class="badge s-Skip">Marked: ${saved}</span><span class="badge s-NotMarked">Pending: ${unmarkedDays.length}</span>`
       + Object.keys(counts).map(k => `<span class="badge ${cls(k)}">${esc(k)}: ${counts[k]}</span>`).join('');
@@ -2063,7 +2192,7 @@ function renderBulkMonth() {
     const info = {}; calcEmpMonth(emp, ym, true, false).days.forEach(d => info[d.date] = d);
     $('#bmCal').innerHTML = monthGridHtml(ym, ds => {
       const u = dayByDs[ds];
-      if (u) return { status: bulkMonthMap[ds], tag: u.leave ? 'LV' : (u.holName ? 'HOL' : ''), extra: 'pend' };
+      if (u) return { status: bulkMonthMap[ds], tag: u.leave ? 'LV' : (u.holName ? 'HOL' : ''), extra: bulkMonthMap[ds] ? 'pend' : 'blank' };
       return { status: info[ds].status, tag: (CFG.att[emp.id] || {})[ds] ? '✓' : '', extra: 'off' };
     });
     document.querySelectorAll('#bmCal .calcell').forEach(c => c.onclick = () => {
@@ -2080,8 +2209,9 @@ function renderBulkMonth() {
       <h3>${dmy(d.date)} · ${d.day}</h3>
       <p>${esc(emp.name)}${esc(note)}</p>
       <div class="pickgrid">${QUICK_STS.map(q => `<button type="button" class="qbtn${bulkMonthMap[d.date] === q.s ? ' on-' + q.s.replace(/\s/g,'') : ''}" data-st="${q.s}">${q.full}</button>`).join('')}</div>
-      <div class="btnrow" style="justify-content:flex-end"><button class="ghost" onclick="closeOwnerModal()">Close</button></div>`;
+      <div class="btnrow" style="justify-content:flex-end"><button class="ghost" id="pkClear">Clear Marking</button><button class="ghost" onclick="closeOwnerModal()">Close</button></div>`;
     $('#ownerModal').classList.add('open');
+    $('#pkClear').onclick = () => { bulkMonthMap[d.date] = ''; closeOwnerModal(); drawBmCal(); };
     document.querySelectorAll('#ownerModalBody .qbtn').forEach(b => b.onclick = () => {
       bulkMonthMap[d.date] = b.dataset.st;
       closeOwnerModal();
@@ -2090,6 +2220,10 @@ function renderBulkMonth() {
   };
 
   drawBmCal();
+  if ($('#bmClearBtn')) $('#bmClearBtn').onclick = () => {
+    unmarkedDays.forEach(d => bulkMonthMap[d.date] = '');
+    drawBmCal();
+  };
   if ($('#bmSmartBtn')) $('#bmSmartBtn').onclick = () => {
     unmarkedDays.forEach(d => bulkMonthMap[d.date] = d.defStatus);
     drawBmCal();
@@ -2127,7 +2261,7 @@ function saveBulkMonth(emp, unmarkedDays) {
 
   Object.keys(bulkMonthMap).forEach(ds => {
     const status = bulkMonthMap[ds];
-    if ((CFG.att[emp.id] || {})[ds]) return;
+    if (!status || (CFG.att[emp.id] || {})[ds]) return;
     let checkIn = '', checkOut = '';
     if (status === 'Present') {
       checkIn = ci; checkOut = co;
@@ -2416,7 +2550,7 @@ function doAddNewEmps() {
 
     if (!name) return toast(prefix + 'Employee Name is required.');
     if (!gender) return toast(prefix + 'Please select Gender.');
-    if (joinRaw && !joiningDate) return toast(prefix + 'Invalid Joining Date (dd/mm/yyyy).');
+    if (joinRaw && !joiningDate) return toast(prefix + 'Invalid Joining Date.');
 
     const newId = genClientPuzzleId(batchUsed);
     const empObj = {
@@ -2513,8 +2647,8 @@ function renderLongLeaves() {
           ${emps.length ? emps.map(e => `<option value="${esc(e.id)}">${esc(empLabel(e))}</option>`).join('') : '<option value="">No active employees</option>'}
         </select>
       </div>
-      <div><label>From Date (dd/mm/yyyy) *</label>${dateFieldHtml('lvFrom', 'lvFromPick', nowIso)}</div>
-      <div><label>To Date (dd/mm/yyyy) *</label>${dateFieldHtml('lvTo', 'lvToPick', '')}</div>
+      <div><label>From Date *</label>${dateFieldHtml('lvFrom', 'lvFromPick', nowIso)}</div>
+      <div><label>To Date *</label>${dateFieldHtml('lvTo', 'lvToPick', '')}</div>
       <div>
         <label>Leave Type *</label>
         <select id="lvType">
@@ -2575,8 +2709,8 @@ function doSaveLongLeave() {
   const remarks = toSentenceCase($('#lvRem').value);
 
   if (!empId) return toast('Please select an employee.');
-  if (!fromDate) return toast('Enter a valid From Date (dd/mm/yyyy).');
-  if (!toDate) return toast('Enter a valid To Date (dd/mm/yyyy).');
+  if (!fromDate) return toast('Enter a valid From Date.');
+  if (!toDate) return toast('Enter a valid To Date.');
   if (toDate < fromDate) return toast('To Date cannot be earlier than From Date.');
 
   const emp = CFG.employees.find(e => e.id === empId);
@@ -2717,7 +2851,7 @@ function renderStaffAdvances() {
     <h3>Record Advance</h3>
     <div class="grid4">
       <div><label>Employee</label><select id="saEmp">${emps.length ? emps.map(e => `<option value="${esc(e.id)}">${esc(empLabel(e))}</option>`).join('') : '<option value="">No active employees</option>'}</select></div>
-      <div><label>Date (dd/mm/yyyy)</label>${dateFieldHtml('saDate', 'saDatePick', nowIso, nowIso)}</div>
+      <div><label>Date</label>${dateFieldHtml('saDate', 'saDatePick', nowIso, nowIso)}</div>
       <div><label>Amount</label><input type="number" id="saAmt" min="0" step="100" placeholder="0.00"></div>
       <div><label>Remark / Note (optional)</label><input type="text" id="saNote" placeholder="e.g. Cash given for travel"></div>
     </div>
@@ -3146,7 +3280,7 @@ function openAdvEditor(advId) {
   $('#ownerModalBody').innerHTML = `
     <h3>Edit Advance</h3>
     <p>${esc(old.name || old.empId)}</p>
-    <div class="fgrp"><label>Date (dd/mm/yyyy)</label>${dateFieldHtml('eaDate', 'eaDatePick', old.date, localTodayIso())}</div>
+    <div class="fgrp"><label>Date</label>${dateFieldHtml('eaDate', 'eaDatePick', old.date, localTodayIso())}</div>
     <div class="fgrp"><label>Amount</label><input type="number" id="eaAmt" min="0" value="${old.amount}"></div>
     <div class="fgrp"><label>Note</label><input type="text" id="eaNote" value="${esc(old.note)}"></div>
     <div class="btnrow" style="justify-content:flex-end">
@@ -3414,8 +3548,8 @@ function doOwnerUpdateEmp() {
 
   if (!name) return toast('Employee Name is required.');
   if (!gender) return toast('Please select Gender.');
-  if (joinRaw && !joiningDate) return toast('Invalid Joining Date (dd/mm/yyyy).');
-  if (status === 'Left' && exitRaw && !exitDate) return toast('Invalid Exit Date (dd/mm/yyyy).');
+  if (joinRaw && !joiningDate) return toast('Invalid Joining Date.');
+  if (status === 'Left' && exitRaw && !exitDate) return toast('Invalid Exit Date.');
 
   const targetId = editEmpId;
   const idx = CFG.employees.findIndex(x => x.id === targetId);
